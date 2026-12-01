@@ -86,6 +86,10 @@ func TestValidatePassesAndRecordsSnapshot(t *testing.T) {
 }
 
 func TestValidateBlocksBadData(t *testing.T) {
+	// Run checks dates against the clock: pin it to the fixtures' dates, or
+	// "future date" stops being in the future once real time passes it.
+	now = func() time.Time { return day }
+	t.Cleanup(func() { now = time.Now })
 	cases := []struct {
 		name string
 		sql  string
@@ -96,7 +100,7 @@ func TestValidateBlocksBadData(t *testing.T) {
 		{"high below low", `UPDATE prices SET high = 8 WHERE date = '2026-10-08' AND ticker = '2330'`,
 			"price high below low"},
 		{"future date", `INSERT INTO prices (market, ticker, date, open, high, low, close, adj_close)
-			VALUES ('TW', '2330', '2026-12-01', 10, 11, 9, 10, 10)`, "price dated in the future"},
+			VALUES ('TW', '2330', '2026-10-14', 10, 11, 9, 10, 10)`, "price dated in the future"}, // day + 5,
 		{"lost prices", `DELETE FROM prices WHERE date = '2026-10-08'`, "prices rows not lost"},
 		{"lost revenue", `DELETE FROM monthly_revenue`, "monthly_revenue rows not lost"},
 		{"lost margin rows", `DELETE FROM tw_margin`, "tw_margin rows not lost"},
