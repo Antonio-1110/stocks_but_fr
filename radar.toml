@@ -86,7 +86,8 @@ min_negative_months = 6        # ...and need at least this many with negative Yo
 improve_months = 2             # YoY rose this many months in a row
 max_entry_yoy = 10.0           # percent; don't buy once YoY is already above this
 rollover_months = 2            # sell when YoY falls this many months in a row
-stop_loss = 0.25               # sell if the adjusted close drops this far below the entry close
+stop_loss = 0.99               # sell if the adjusted close drops this far below the entry close; 0.99 = in effect
+                               # no stop (#99: no stop beat 0.25 in both periods; 0 would sell on any loss)
 price_ma_days = 60             # buy only above this moving average (0 = off)
 max_positions = 10             # each buy gets 1/max_positions of equity
 min_avg_turnover = 20_000_000  # NTD a day...
@@ -237,7 +238,7 @@ rsi_days = 2
 entry_rsi = 5.0                # buy when RSI(2) is below this, most oversold first (#83: was 10)
 exit_ma_days = 5               # sell when the close is back above its 5-day average...
 max_hold_days = 10             # ...or after 10 trading days
-stop_loss = 0.10
+stop_loss = 0.99               # below cost; 0.99 = in effect no stop (#99: beat 0.10 in both periods)
 
 [strategy.near_high]           # issue #92: near the 52-week high with strong revenue growth (alpha lab #82)
 max_positions = 10             # each buy gets 1/max_positions of equity
