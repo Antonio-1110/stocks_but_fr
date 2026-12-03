@@ -358,7 +358,7 @@ func Default() Config {
 		Alerts: Alerts{Rules: []string{"revenue_momentum", "unpriced"}, UnpricedTop: 10, UnpricedExit: 25},
 		Paper: Paper{
 			Strategies: []string{"revenue_momentum", "cycle_bottom", "revenue_momentum_foreign",
-				"record_revenue", "breakout", "window_dressing", "pullback", "near_high", "narrative"},
+				"record_revenue", "window_dressing", "near_high", "narrative"},
 			InitialCapital: 5_000_000,
 			Benchmark:      "0050",
 			MinCoverage:    0.9,

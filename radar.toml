@@ -68,7 +68,7 @@ unpriced_exit = 25             # ...and again only after it has fallen below thi
 # the next trading day's open with [costs.tw] fees and tax, and is compared with
 # the same money put into the benchmark on its first fill day.
 strategies = ["revenue_momentum", "cycle_bottom", "revenue_momentum_foreign",  # the last: issue #67
-              "record_revenue", "breakout", "window_dressing", "pullback",  # issues #70-#73
+              "record_revenue", "window_dressing",  # issues #70, #72 (breakout #71 and pullback #73 retired 2026-12, #101)
               "near_high",  # issue #92
               "narrative"]  # issue #95: world narratives, see [narratives]
 initial_capital = 5_000_000    # NTD, each portfolio
