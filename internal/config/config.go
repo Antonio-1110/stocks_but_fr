@@ -4,6 +4,7 @@ package config
 import (
 	"fmt"
 	"math"
+	"sort"
 
 	"github.com/BurntSushi/toml"
 )
@@ -22,6 +23,7 @@ type Config struct {
 	Ratings  Ratings  `toml:"ratings"`
 
 	Narratives Narratives `toml:"narratives"` // issue #95
+	Allocation Allocation `toml:"allocation"` // issue #103
 }
 
 type Run struct {
@@ -289,8 +291,14 @@ type Alerts struct {
 // Load reads the file at path. Keys missing from the file keep their defaults.
 func Load(path string) (Config, error) {
 	cfg := Default()
-	if _, err := toml.DecodeFile(path, &cfg); err != nil {
+	if md, err := toml.DecodeFile(path, &cfg); err != nil {
 		return Config{}, fmt.Errorf("read %s: %w", path, err)
+	} else if md.IsDefined("allocation", "stages") {
+		// Decoding merges into the default maps; a file's stages replace them whole.
+		cfg.Allocation.Buckets, cfg.Allocation.Proxies, cfg.Allocation.Stages = nil, nil, nil
+		if _, err := toml.DecodeFile(path, &cfg); err != nil {
+			return Config{}, fmt.Errorf("read %s: %w", path, err)
+		}
 	}
 	if err := cfg.validate(); err != nil {
 		return Config{}, fmt.Errorf("%s: %w", path, err)
@@ -375,7 +383,7 @@ func Default() Config {
 		Alerts: Alerts{Rules: []string{"revenue_momentum", "unpriced"}, UnpricedTop: 10, UnpricedExit: 25},
 		Paper: Paper{
 			Strategies: []string{"revenue_momentum", "cycle_bottom", "revenue_momentum_foreign",
-				"record_revenue", "window_dressing", "near_high", "narrative", "cheap_momentum"},
+				"record_revenue", "window_dressing", "near_high", "narrative", "cheap_momentum", "allocation"},
 			InitialCapital: 5_000_000,
 			Benchmark:      "0050",
 			MinCoverage:    0.9,
@@ -404,6 +412,18 @@ func Default() Config {
 			NewsModel: "claude-opus-5-5", NewsEvery: 7, NewsCards: 10, NewsMarkets: 150, NewsSearches: 12, TradeNews: true,
 			MinEdge: 0.08, ExitEdge: 0.03, MaxWeight: 0.3, JumpDays: 5, MinJump: 0.10, JumpWeight: 0.5,
 			Decided: 0.03, MaxNarrativeShare: 0.3, MinADVNTD: 10_000_000, ADVDays: 20, StopLoss: 0.15,
+		},
+		Allocation: Allocation{
+			PaperStage: "build", RebalanceBand: 0.05, YieldYears: 5, WithdrawRate: 0.04, ExpectedReturn: 0.07,
+			CashNote: "Keep 6-12 months of spending in a bank account, outside these buckets.",
+			Buckets: map[string]string{"0050": "growth", "00646": "growth", "0056": "income",
+				"00878": "income", "00919": "income", "00937B": "bonds"},
+			Proxies: map[string]string{"00919": "00713", "00937B": "00720B", "00878": "0056"},
+			Stages: map[string]map[string]float64{
+				"build":  {"0050": 0.50, "00646": 0.20, "0056": 0.07, "00878": 0.07, "00919": 0.06, "00937B": 0.10},
+				"bridge": {"0050": 0.35, "00646": 0.15, "0056": 0.12, "00878": 0.12, "00919": 0.11, "00937B": 0.15},
+				"income": {"0050": 0.20, "00646": 0.10, "0056": 0.17, "00878": 0.17, "00919": 0.16, "00937B": 0.20},
+			},
 		},
 	}
 }
@@ -496,4 +516,59 @@ type Ratings struct {
 	RevenueDeadlineDay int      `toml:"revenue_deadline_day"`
 	BackfillDays       int      `toml:"backfill_days"`
 	BackfillStep       int      `toml:"backfill_step"`
+}
+
+// Allocation is [allocation] (issue #103): fixed-weight stages of Taiwan-listed
+// ETFs, the paper portfolio "allocation" and the page allocation.html.
+type Allocation struct {
+	PaperStage     string                        `toml:"paper_stage"`
+	RebalanceBand  float64                       `toml:"rebalance_band"`
+	YieldYears     int                           `toml:"yield_years"`
+	WithdrawRate   float64                       `toml:"withdraw_rate"`
+	ExpectedReturn float64                       `toml:"expected_return"`
+	CashNote       string                        `toml:"cash_note"`
+	Buckets        map[string]string             `toml:"buckets"` // ticker -> growth, income or bonds
+	Proxies        map[string]string             `toml:"proxies"` // backtest stand-ins (Python only)
+	Stages         map[string]map[string]float64 `toml:"stages"`  // stage -> ticker -> weight
+}
+
+// StageOrder lists the stages build, bridge, income first, then any others by name.
+func (a Allocation) StageOrder() []string {
+	var out []string
+	for _, s := range []string{"build", "bridge", "income"} {
+		if _, ok := a.Stages[s]; ok {
+			out = append(out, s)
+		}
+	}
+	var rest []string
+	for s := range a.Stages {
+		if s != "build" && s != "bridge" && s != "income" {
+			rest = append(rest, s)
+		}
+	}
+	sort.Strings(rest)
+	return append(out, rest...)
+}
+
+// Validate checks that every stage's weights are positive and sum to 1.
+func (a Allocation) Validate() error {
+	if len(a.Stages) == 0 {
+		return fmt.Errorf("[allocation] has no stages")
+	}
+	for name, w := range a.Stages {
+		var sum float64
+		for t, x := range w {
+			if x <= 0 {
+				return fmt.Errorf("[allocation.stages.%s] %s: weight must be positive", name, t)
+			}
+			sum += x
+		}
+		if math.Abs(sum-1) > 1e-6 {
+			return fmt.Errorf("[allocation.stages.%s] weights sum to %.4f, not 1", name, sum)
+		}
+	}
+	if _, ok := a.Stages[a.PaperStage]; !ok {
+		return fmt.Errorf("[allocation] paper_stage %q is not a stage", a.PaperStage)
+	}
+	return nil
 }

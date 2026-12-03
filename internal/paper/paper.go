@@ -228,9 +228,14 @@ func strategyFor(name string, cfg config.Config, db *sql.DB) (strategy, error) {
 		return narrative{cfg.Narratives, db}, nil // issue #95
 	case "cheap_momentum":
 		return cheapMomentum{cfg.Strategy.CheapMomentum, db}, nil // issue #102
+	case "allocation":
+		if err := cfg.Allocation.Validate(); err != nil {
+			return nil, err
+		}
+		return allocation{cfg.Allocation}, nil // issue #103
 	}
 	return nil, fmt.Errorf("unknown strategy %q (want revenue_momentum, revenue_momentum_foreign, cycle_bottom, "+
-		"record_revenue, breakout, window_dressing, pullback, near_high, narrative or cheap_momentum)", name)
+		"record_revenue, breakout, window_dressing, pullback, near_high, narrative, cheap_momentum or allocation)", name)
 }
 
 func step(db *sql.DB, cfg config.Config, m *market, name string, s strategy, now time.Time) error {

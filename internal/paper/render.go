@@ -132,6 +132,8 @@ var titles = map[string]struct{ title, rules string }{
 		"Weekly: rank liquid stocks by closeness to their 52-week high and latest revenue YoY (half each), hold the top 10 and keep a holding while it ranks in the top 30. Sell between rankings 10% below the high since bought."},
 	"cheap_momentum": {"Cheap + 52-week high",
 		"Weekly: among liquid stocks within 10% of their 52-week high, rank by closeness to the high and cheapness (low P/E and P/B), half each; hold the top 10 and keep a holding while it ranks in the top 30. Sell between rankings 15% below the high since bought."},
+	"allocation": {"Allocation (build stage)",
+		"Not a trading strategy: the build stage of the allocation plan (growth, high-dividend and bond ETFs at fixed weights, see the Allocation page). Once a quarter, a fund more than 5 points off its target is sold and bought back at target. Distributions are reinvested."},
 }
 
 // Render is the `radar render` step: paper.html next to the dashboard.
