@@ -7,6 +7,7 @@ import (
 	"math"
 	"regexp"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/Antonio-1110/stocks_but_fr/internal/alerts"
@@ -28,7 +29,7 @@ func activeDays(cfg config.Config) int {
 	s := cfg.Strategy
 	return max(s.Breakout.RegimeDays, s.Breakout.BreakoutDays+1, s.Breakout.VolumeDays+1, s.Breakout.ATRDays+1,
 		s.Pullback.TrendDays, s.Pullback.StrengthDays+1, s.RecordRevenue.ADVDays, s.WindowDressing.FlowDays,
-		s.NearHigh.HighDays) + 60
+		s.NearHigh.HighDays, s.CheapMomentum.HighDays) + 60
 }
 
 // liquid returns the common stocks listed and traded on day whose average
@@ -679,6 +680,13 @@ type nearHigh struct {
 }
 
 func (s nearHigh) decide(m *market, b *book, h holdings) ([]*order, error) {
+	return s.decideWith(m, b, h, s.ranking, "near its 52-week high with strong revenue growth")
+}
+
+// decideWith runs the weekly ranked portfolio (trailing stop, rank exits, buys
+// into free slots) on any ranking; why describes a buy.
+func (s nearHigh) decideWith(m *market, b *book, h holdings, ranking func(*market, string) ([]ranked, error),
+	why string) ([]*order, error) {
 	day := m.last()
 	var out []*order
 	selling := map[string]bool{}
@@ -696,7 +704,7 @@ func (s nearHigh) decide(m *market, b *book, h holdings) ([]*order, error) {
 	if b.LastRebalance != "" && b.LastRebalance <= day && heldDays(m, b.LastRebalance, day) < s.p.RebalanceDays {
 		return out, nil
 	}
-	ranks, err := s.ranking(m, day)
+	ranks, err := ranking(m, day)
 	if err != nil {
 		return nil, err
 	}
@@ -724,7 +732,7 @@ func (s nearHigh) decide(m *market, b *book, h holdings) ([]*order, error) {
 	}
 	top := ranks[:min(len(ranks), s.p.MaxPositions)]
 	return append(out, buys(top, free, h, s.p.MaxPositions, func(x ranked) string {
-		return fmt.Sprintf("rank %d: near its 52-week high with strong revenue growth (score %.2f)", rank[x.t], x.score)
+		return fmt.Sprintf("rank %d: %s (score %.2f)", rank[x.t], why, x.score)
 	}, b)...), nil
 }
 
@@ -822,4 +830,104 @@ func pctRank(xs []ranked) map[string]float64 {
 		i = j
 	}
 	return out
+}
+
+// --- cheap and near the 52-week high (issue #102) ---------------------------------
+
+// cheapMomentum is nearHigh's weekly ranking with cheapness in place of revenue
+// growth: among liquid stocks within max_below_high of their high_days closing
+// high, score = (1 - cheap_weight) x closeness rank + cheap_weight x cheapness
+// rank, cheapness being the average rank of earnings yield (1/PE, 0 for a loss)
+// and book yield (1/PB). Same holding, exit and trailing-stop rules.
+type cheapMomentum struct {
+	p  config.CheapMomentum
+	db *sql.DB
+}
+
+func (s cheapMomentum) decide(m *market, b *book, h holdings) ([]*order, error) {
+	n := nearHigh{config.NearHigh{MaxPositions: s.p.MaxPositions, ExitRank: s.p.ExitRank,
+		RebalanceDays: s.p.RebalanceDays, StopLoss: s.p.StopLoss}, s.db}
+	return n.decideWith(m, b, h, s.ranking, "near its 52-week high and cheap on P/E and P/B")
+}
+
+// ranking scores the eligible stocks on day, best first, as cheap_momentum.py does.
+func (s cheapMomentum) ranking(m *market, day string) ([]ranked, error) {
+	cands, _, err := liquid(s.db, m, day, s.p.MinADVNTD, s.p.ADVDays)
+	if err != nil {
+		return nil, err
+	}
+	val, err := valuations(s.db, m, day)
+	if err != nil {
+		return nil, err
+	}
+	highDays := m.window(day, s.p.HighDays)
+	var nx, ex, bx []ranked
+	for _, t := range cands {
+		b := m.bars[t][day]
+		v, ok := val[t]
+		if b.close < s.p.MinPrice || !ok || v.pbr <= 0 {
+			continue
+		}
+		_, hi, n := window(m, t, highDays, adjOf)
+		if n < int(0.8*float64(s.p.HighDays)) || hi <= 0 || b.adj/hi < 1-s.p.MaxBelowHigh {
+			continue
+		}
+		ey := 0.0 // a loss: no P/E, no earnings yield
+		if v.per > 0 {
+			ey = 1 / v.per
+		}
+		nx = append(nx, ranked{t, b.adj / hi})
+		ex = append(ex, ranked{t, ey})
+		bx = append(bx, ranked{t, 1 / v.pbr})
+	}
+	nr, er, br := pctRank(nx), pctRank(ex), pctRank(bx)
+	var cx []ranked
+	for t := range nr {
+		cx = append(cx, ranked{t, (er[t] + br[t]) / 2})
+	}
+	cr := pctRank(cx)
+	out := make([]ranked, 0, len(nr))
+	for t := range nr {
+		out = append(out, ranked{t, (1-s.p.CheapWeight)*nr[t] + s.p.CheapWeight*cr[t]})
+	}
+	best(out, false)
+	return out, nil
+}
+
+type peb struct{ per, pbr float64 }
+
+// valuations is each stock's newest P/E and P/B (each its own newest non-null
+// value) dated within the last 6 trading days up to day, as the backtester's
+// 5-day forward fill. P/E is 0 when only P/B is known (a loss).
+func valuations(db *sql.DB, m *market, day string) (map[string]peb, error) {
+	w := m.window(day, 6)
+	if len(w) == 0 {
+		return nil, nil
+	}
+	q, err := db.Query(`SELECT ticker, per, pbr FROM tw_valuations WHERE market = 'TW'
+		AND date <= ? AND date >= ? ORDER BY ticker, date`, day, w[0])
+	if err != nil {
+		if strings.Contains(err.Error(), "no such table") { // collected by internal/market/tw/valuation
+			return nil, nil
+		}
+		return nil, err
+	}
+	defer q.Close()
+	out := map[string]peb{}
+	for q.Next() {
+		var t string
+		var per, pbr sql.NullFloat64
+		if err := q.Scan(&t, &per, &pbr); err != nil {
+			return nil, err
+		}
+		v := out[t]
+		if per.Valid {
+			v.per = per.Float64
+		}
+		if pbr.Valid {
+			v.pbr = pbr.Float64
+		}
+		out[t] = v // dates ascend: the newest non-null values win
+	}
+	return out, q.Err()
 }

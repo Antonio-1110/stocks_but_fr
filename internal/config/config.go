@@ -132,6 +132,7 @@ type Strategy struct {
 	WindowDressing  WindowDressing  `toml:"window_dressing"`
 	Pullback        Pullback        `toml:"pullback"`
 	NearHigh        NearHigh        `toml:"near_high"`
+	CheapMomentum   CheapMomentum   `toml:"cheap_momentum"`
 }
 
 // RevenueMomentum is [strategy.revenue_momentum]; see backtest/strategies/revenue_momentum.py.
@@ -238,6 +239,20 @@ type NearHigh struct {
 	ADVDays       int     `toml:"adv_days"`
 	MinPrice      float64 `toml:"min_price"`
 	MinBaseNTD    float64 `toml:"min_base_ntd"`
+	StopLoss      float64 `toml:"stop_loss"`
+}
+
+// CheapMomentum is [strategy.cheap_momentum]; see backtest/strategies/cheap_momentum.py (issue #102).
+type CheapMomentum struct {
+	MaxPositions  int     `toml:"max_positions"`
+	ExitRank      int     `toml:"exit_rank"`
+	RebalanceDays int     `toml:"rebalance_days"`
+	HighDays      int     `toml:"high_days"`
+	MaxBelowHigh  float64 `toml:"max_below_high"`
+	CheapWeight   float64 `toml:"cheap_weight"`
+	MinADVNTD     float64 `toml:"min_adv_ntd"`
+	ADVDays       int     `toml:"adv_days"`
+	MinPrice      float64 `toml:"min_price"`
 	StopLoss      float64 `toml:"stop_loss"`
 }
 
@@ -354,11 +369,13 @@ func Default() Config {
 				StrengthPct: 0.2, RSIDays: 2, EntryRSI: 5, ExitMADays: 5, MaxHoldDays: 10, StopLoss: 0.99},
 			NearHigh: NearHigh{MaxPositions: 10, ExitRank: 30, RebalanceDays: 5, HighDays: 250, RevenueWeight: 0.5,
 				MinADVNTD: 30_000_000, ADVDays: 20, MinPrice: 10, MinBaseNTD: 10_000_000, StopLoss: 0.10},
+			CheapMomentum: CheapMomentum{MaxPositions: 10, ExitRank: 30, RebalanceDays: 5, HighDays: 250,
+				MaxBelowHigh: 0.10, CheapWeight: 0.5, MinADVNTD: 30_000_000, ADVDays: 20, MinPrice: 10, StopLoss: 0.15},
 		},
 		Alerts: Alerts{Rules: []string{"revenue_momentum", "unpriced"}, UnpricedTop: 10, UnpricedExit: 25},
 		Paper: Paper{
 			Strategies: []string{"revenue_momentum", "cycle_bottom", "revenue_momentum_foreign",
-				"record_revenue", "window_dressing", "near_high", "narrative"},
+				"record_revenue", "window_dressing", "near_high", "narrative", "cheap_momentum"},
 			InitialCapital: 5_000_000,
 			Benchmark:      "0050",
 			MinCoverage:    0.9,

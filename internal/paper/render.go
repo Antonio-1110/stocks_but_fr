@@ -130,6 +130,8 @@ var titles = map[string]struct{ title, rules string }{
 		"Daily: hold the Taiwan winners of narratives (Fed, tariffs, AI, leadership changes...) where our view differs from the prediction market's odds by 8+ points, sized by the gap, or, with no view, where the odds jumped 10+ points in 5 days. Sell when the narrative goes quiet or 15% below cost."},
 	"near_high": {"52-week high + revenue",
 		"Weekly: rank liquid stocks by closeness to their 52-week high and latest revenue YoY (half each), hold the top 10 and keep a holding while it ranks in the top 30. Sell between rankings 10% below the high since bought."},
+	"cheap_momentum": {"Cheap + 52-week high",
+		"Weekly: among liquid stocks within 10% of their 52-week high, rank by closeness to the high and cheapness (low P/E and P/B), half each; hold the top 10 and keep a holding while it ranks in the top 30. Sell between rankings 15% below the high since bought."},
 }
 
 // Render is the `radar render` step: paper.html next to the dashboard.

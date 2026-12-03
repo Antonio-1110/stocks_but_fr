@@ -140,6 +140,13 @@ either way. It holds the winners where our view is 8+ points from the odds, or,
 without a view, where the odds jumped 10+ points in 5 days. No backtest: odds
 history starts now. Page: narratives.html. Next: real views on the starter cards.
 
+**Four data-driven strategies (2026-12-03, #102)**: short squeeze (券資比 +
+breakout), foreign holding % climbing, cheap (P/E, P/B) near the 52-week high,
+and monthly revenue above its seasonal norm. Only cheap + momentum beats 0050 in
+both periods (21.1% vs 11.9%, 26.3% vs 25.7%, with smaller drops); it trades
+live as paper portfolio `cheap_momentum`. The other three lose in both
+([docs/new-strategies-2026-12.md](docs/new-strategies-2026-12.md)).
+
 Known limits, not scheduled: cycle bottom uses each company's current industry
 (past labels aren't available from any source we reach); 14 delisted TWSE names
 have no official listing date.
