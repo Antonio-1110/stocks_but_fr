@@ -390,6 +390,7 @@ yield_years = 5                # planning yield = average yearly payout over thi
                                # payouts are inflated by distributed capital gains, so a long average is safer)
 withdraw_rate = 0.04           # calculator: yearly draw the whole portfolio can sustain at the income stage
 expected_return = 0.07         # calculator default: yearly total return before the income stage (after inflation)
+bridge_at = 0.5                # calculator: move from build to bridge once the portfolio is this share of the goal
 cash_note = "Keep 6-12 months of spending in a bank account, outside these buckets."
 
 [allocation.buckets]           # which bucket each ETF belongs to; also the page's display order within a bucket

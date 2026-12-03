@@ -414,7 +414,7 @@ func Default() Config {
 			Decided: 0.03, MaxNarrativeShare: 0.3, MinADVNTD: 10_000_000, ADVDays: 20, StopLoss: 0.15,
 		},
 		Allocation: Allocation{
-			PaperStage: "build", RebalanceBand: 0.05, YieldYears: 5, WithdrawRate: 0.04, ExpectedReturn: 0.07,
+			PaperStage: "build", RebalanceBand: 0.05, YieldYears: 5, WithdrawRate: 0.04, ExpectedReturn: 0.07, BridgeAt: 0.5,
 			CashNote: "Keep 6-12 months of spending in a bank account, outside these buckets.",
 			Buckets: map[string]string{"0050": "growth", "00646": "growth", "0056": "income",
 				"00878": "income", "00919": "income", "00937B": "bonds"},
@@ -526,6 +526,7 @@ type Allocation struct {
 	YieldYears     int                           `toml:"yield_years"`
 	WithdrawRate   float64                       `toml:"withdraw_rate"`
 	ExpectedReturn float64                       `toml:"expected_return"`
+	BridgeAt       float64                       `toml:"bridge_at"`
 	CashNote       string                        `toml:"cash_note"`
 	Buckets        map[string]string             `toml:"buckets"` // ticker -> growth, income or bonds
 	Proxies        map[string]string             `toml:"proxies"` // backtest stand-ins (Python only)

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Antonio-1110/stocks_but_fr/internal/alerts"
+	"github.com/Antonio-1110/stocks_but_fr/internal/allocation"
 	"github.com/Antonio-1110/stocks_but_fr/internal/alpha"
 	"github.com/Antonio-1110/stocks_but_fr/internal/calendar"
 	"github.com/Antonio-1110/stocks_but_fr/internal/config"
@@ -65,6 +66,7 @@ var renderers = []step{
 	{"ratings", ratings.Render},   // after site: reuses its static/style.css
 	// issue #95; after site: reuses its static/style.css
 	{"narratives", narratives.Render},
+	{"allocation", allocation.Render}, // issue #103; after site: reuses its static/style.css
 }
 
 func main() {

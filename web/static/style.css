@@ -271,9 +271,9 @@ details > summary:hover h2, details > summary:hover h3 { color: var(--yellow); }
     text-transform: uppercase; letter-spacing: .04em; text-shadow: none;
   }
   td.ind[data-label]::before { content: none; }
-  /* Every page one tap away (#86): the links wrap into a 4 x 2 grid. */
+  /* Every page one tap away (#86): the links wrap into a 5 x 2 grid (Plan added in #103). */
   :root { --navh: 64px; }
-  .topnav { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; padding-top: 3px; padding-bottom: 3px; overflow: visible; }
+  .topnav { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2px; padding-top: 3px; padding-bottom: 3px; overflow: visible; }
   .topnav a { padding: 7px 2px; font-size: .6rem; letter-spacing: .04em; text-align: center; }
   .topnav .brand { display: none; }
   thead { top: var(--navh); }

@@ -1,6 +1,6 @@
 {{/* Shared pieces of the dashboard's own pages. The paper, calendar,
      health, alpha, ratings and US pages live in other packages and repeat the nav bar markup; keep
-     the link list the same in all eight. */}}
+     the link list the same in all nine (allocation.html too). */}}
 {{define "head"}}<meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.}}</title>
@@ -19,5 +19,6 @@
   <a href="ratings.html"{{if eq . "ratings"}} aria-current="page"{{end}}>Ratings</a>
   <a href="us.html"{{if eq . "us"}} aria-current="page"{{end}}>US</a>
   <a href="calendar.html"{{if eq . "calendar"}} aria-current="page"{{end}}>Calendar</a>
+  <a href="allocation.html"{{if eq . "allocation"}} aria-current="page"{{end}}>Plan</a>
   <a href="health.html"{{if eq . "health"}} aria-current="page"{{end}}>Health</a>
 </nav>{{end}}
