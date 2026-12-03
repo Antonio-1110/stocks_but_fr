@@ -376,3 +376,54 @@ long_revenue_weight = 0.25     # Taiwan only: higher latest monthly revenue YoY,
 revenue_deadline_day = 10      # a month's revenue counts from this day of the next month
 backfill_days = 500            # the first run also rates past days this far back (trading days), as a backtest...
 backfill_step = 5              # ...every this many trading days
+
+[allocation]                   # issue #103: asset allocation and a monthly income calendar (page allocation.html,
+                               # paper portfolio "allocation", backtest `python -m radar_backtest.allocation`).
+                               # Taiwan-listed ETFs only: US dividends paid to Taiwan residents lose 30% to US
+                               # withholding, and TW-listed funds settle in NTD. Nothing personal belongs here
+                               # (this repo and the dashboard are public); the page has an in-browser calculator.
+paper_stage = "build"          # the stage the paper portfolio holds
+rebalance_band = 0.05          # rebalance (on the first trading day of a quarter) once any holding is this far
+                               # from its target weight, in absolute share of the portfolio
+yield_years = 5                # planning yield = average yearly payout over this many years (recent bull-market
+                               # payouts are inflated by distributed capital gains, so a long average is safer)
+withdraw_rate = 0.04           # calculator: yearly draw the whole portfolio can sustain at the income stage
+expected_return = 0.07         # calculator default: yearly total return before the income stage (after inflation)
+cash_note = "Keep 6-12 months of spending in a bank account, outside these buckets."
+
+[allocation.buckets]           # which bucket each ETF belongs to; also the page's display order within a bucket
+"0050" = "growth"              # Taiwan top 50
+"00646" = "growth"             # S&P 500 in NTD (no distributions)
+"0056" = "income"              # high dividend, pays Jan/Apr/Jul/Oct
+"00878" = "income"             # high dividend + ESG, pays Feb/May/Aug/Nov
+"00919" = "income"             # high dividend, pays Mar/Jun/Sep/Dec
+"00937B" = "bonds"             # 20y+ US investment-grade corporates, pays monthly
+
+[allocation.proxies]           # backtest stand-ins before a fund listed (same payout months and style)
+"00919" = "00713"              # high dividend low volatility, Mar/Jun/Sep/Dec, listed 2017
+"00937B" = "00720B"            # 20y+ US corporates, listed 2018 (quarterly, Jan/Apr/Jul/Oct)
+"00878" = "0056"
+
+[allocation.stages.build]      # now: money compounding, payouts mostly reinvested
+"0050" = 0.50
+"00646" = 0.20
+"0056" = 0.07
+"00878" = 0.07
+"00919" = 0.06
+"00937B" = 0.10
+
+[allocation.stages.bridge]     # within ~5 years of the income goal: more payers, less drawdown
+"0050" = 0.35
+"00646" = 0.15
+"0056" = 0.12
+"00878" = 0.12
+"00919" = 0.11
+"00937B" = 0.15
+
+[allocation.stages.income]     # living on it: payouts every month, growth kept so income keeps up with prices
+"0050" = 0.20
+"00646" = 0.10
+"0056" = 0.17
+"00878" = 0.17
+"00919" = 0.16
+"00937B" = 0.20
