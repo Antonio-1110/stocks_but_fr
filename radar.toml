@@ -252,6 +252,55 @@ min_price = 10.0               # NTD close
 min_base_ntd = 10_000_000      # a YoY off a smaller base (last year's month) doesn't count
 stop_loss = 0.10               # sell between rankings once 10% below the highest close since buying
 
+# Issue #102: four strategies on 融資融券, valuation and foreign holding data, plus a
+# seasonal revenue surprise. Only cheap_momentum beat 0050 in both periods
+# (docs/new-strategies-2026-12.md); the other three are kept for backtests only.
+
+[strategy.cheap_momentum]      # issue #102: cheap (P/E, P/B) and within 10% of the 52-week high
+max_positions = 10             # each buy gets 1/max_positions of equity
+exit_rank = 30                 # a holding is kept while it ranks this high or better
+rebalance_days = 5             # rank again every this many trading days
+high_days = 250                # 52-week closing high, trading days
+max_below_high = 0.10          # only stocks within 10% of that high
+cheap_weight = 0.5             # score = (1-w) x closeness-to-high rank + w x cheapness rank
+min_adv_ntd = 30_000_000       # NTD average traded value...
+adv_days = 20                  # ...over this many trading days
+min_price = 10.0               # NTD close
+stop_loss = 0.15               # sell between rankings once 15% below the highest close since buying (beat 0.10 in the design period)
+
+[strategy.short_squeeze]       # issue #102: heavily shorted (券資比) stocks closing at a new 20-day high
+max_positions = 10
+min_short_ratio = 0.20         # short lots / margin lots
+min_short_lots = 500
+breakout_days = 20
+min_adv_ntd = 30_000_000
+adv_days = 20
+min_price = 10.0
+hold_days = 20                 # trading days, restarted when it qualifies again
+trail_stop = 0.10
+
+[strategy.foreign_climb]       # issue #102: foreign holding % up in each of the last 4 weeks
+max_positions = 10
+exit_rank = 30
+rebalance_days = 5
+weeks = 4
+min_step = 0.0                 # percentage points a week, more than this
+min_adv_ntd = 30_000_000
+adv_days = 20
+min_price = 10.0
+stop_loss = 0.10
+
+[strategy.revenue_surprise]    # issue #102: monthly revenue 30%+ above its seasonal expectation
+max_positions = 10
+min_surprise = 0.30            # revenue / (last year's month x trailing 12m growth) - 1
+min_yoy_pct = 20.0
+min_base_ntd = 10_000_000
+min_adv_ntd = 20_000_000
+adv_days = 20
+hold_days = 20
+trail_stop = 0.10
+revenue_deadline_day = 10
+
 [narratives]                   # issue #95: world narratives priced by prediction markets, traded as paper portfolio "narrative"
 cards_file = "narratives.toml" # hand-written narrative cards (claim, market, our view, Taiwan winners each way)
 sources = ["polymarket", "kalshi"]  # public odds, no key

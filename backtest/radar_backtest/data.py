@@ -28,6 +28,7 @@ class MarketData:
     companies: pd.DataFrame   # ticker, name, industry, exchange, listed_on, delisted_on
     revenue: pd.DataFrame     # ticker, month, revenue, yoy_pct, mom_pct, announced_on
     flows: pd.DataFrame       # ticker, date, foreign_net, trust_net, dealer_net
+    db_path: Path | None = None  # where it was loaded from, for `daily` (issue #102)
 
     @property
     def calendar(self) -> pd.DatetimeIndex:
@@ -161,8 +162,41 @@ def load(db_path: str | Path, tickers: list[str] | None = None, min_coverage: fl
     return MarketData(
         open=open_, close=wide["close"], adj_open=open_ * factor, adj_close=adj_close,
         turnover=wide["turnover"], volume=wide["volume"],
-        companies=companies, revenue=revenue, flows=flows,
+        companies=companies, revenue=revenue, flows=flows, db_path=db_path,
     )
+
+
+# Daily per-stock tables written after the close (issue #102): 融資融券, P/E and
+# P/B, foreign holdings. Each is public by that day's evening, so a strategy may
+# use the row dated `day` at day's close, like institutional flows.
+DAILY_TABLES = {
+    "tw_margin": ("margin_balance", "short_balance", "short_sell", "short_buy"),
+    "tw_valuations": ("per", "pbr", "dividend_yield"),
+    "tw_foreign_holdings": ("foreign_pct", "shares_issued", "limit_pct"),
+}
+_DAILY: dict[tuple[int, str, str], pd.DataFrame] = {}
+
+
+def daily(md: MarketData, table: str, col: str) -> pd.DataFrame:
+    """`col` of a DAILY_TABLES table as a date x ticker frame on md's calendar
+    and tickers (NaN where there is no row), read once per dataset."""
+    if col not in DAILY_TABLES.get(table, ()):
+        raise ValueError(f"unknown daily column {table}.{col}")
+    key = (id(md), table, col)
+    if key not in _DAILY:
+        if md.db_path is None:
+            raise ValueError("MarketData has no db_path to read daily tables from")
+        con = sqlite3.connect(f"file:{md.db_path}?mode=ro", uri=True)
+        try:
+            df = pd.read_sql_query(
+                f"SELECT ticker, date, {col} AS v FROM {table} WHERE market = ? AND {col} IS NOT NULL",
+                con, params=[MARKET])
+        finally:
+            con.close()
+        df["date"] = _date(df["date"])
+        w = df.pivot_table(index="date", columns="ticker", values="v", aggfunc="last")
+        _DAILY[key] = w.reindex(index=md.calendar, columns=md.close.columns).astype("float64")
+    return _DAILY[key]
 
 
 def snapshot(db_path: str | Path) -> tuple[str, str]:
