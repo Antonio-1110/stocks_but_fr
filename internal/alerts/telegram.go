@@ -62,16 +62,39 @@ func (t *telegram) Send(ctx context.Context, msg string) error {
 	return nil
 }
 
-// format turns the newly entered stocks into one or more messages.
-func format(r rule, hits []Hit, asOf string) []string {
-	head := fmt.Sprintf("<b>%s</b>: %d new\n<i>%s</i>\n", html.EscapeString(r.title), len(hits), html.EscapeString(asOf))
+// format turns one run's changes to a rule into one or more messages: the
+// stocks that entered, then the ones that left (issue #105), under a header
+// that also says how many are on the list now.
+func format(r rule, entered []Hit, left []Left, onNow int, asOf string) []string {
+	var counts []string
+	if len(entered) > 0 {
+		counts = append(counts, fmt.Sprintf("%d new", len(entered)))
+	}
+	if len(left) > 0 {
+		counts = append(counts, fmt.Sprintf("%d left", len(left)))
+	}
+	counts = append(counts, fmt.Sprintf("%d on the list", onNow))
+	head := fmt.Sprintf("<b>%s</b>: %s\n<i>%s</i>\n", html.EscapeString(r.title), strings.Join(counts, " · "), html.EscapeString(asOf))
+
+	var lines []string
+	for _, h := range entered {
+		lines = append(lines, fmt.Sprintf("\n%s %s\n%s\n", link(h.Ticker, h.Name), html.EscapeString(h.Industry), html.EscapeString(h.Detail)))
+	}
+	if len(left) > 0 {
+		lines = append(lines, fmt.Sprintf("\n<b>Left the list</b> (a stock stays on while it ranks in the top %d)\n", r.exit))
+	}
+	for _, l := range left {
+		now := "no longer passes the filters"
+		if l.Rank > 0 {
+			now = fmt.Sprintf("now #%d", l.Rank)
+		}
+		lines = append(lines, fmt.Sprintf("%s · on since %s · %s\n", link(l.Ticker, l.Name), html.EscapeString(l.Since), now))
+	}
+
 	var out []string
 	var b strings.Builder
 	b.WriteString(head)
-	for _, h := range hits {
-		line := fmt.Sprintf("\n<a href=\"https://goodinfo.tw/tw/StockDetail.asp?STOCK_ID=%s\">%s %s</a> %s\n%s\n",
-			url.QueryEscape(h.Ticker), html.EscapeString(h.Ticker), html.EscapeString(h.Name),
-			html.EscapeString(h.Industry), html.EscapeString(h.Detail))
+	for _, line := range lines {
 		if b.Len()+len(line) > maxMessage {
 			out = append(out, b.String())
 			b.Reset()
@@ -80,4 +103,10 @@ func format(r rule, hits []Hit, asOf string) []string {
 		b.WriteString(line)
 	}
 	return append(out, b.String())
+}
+
+// link is a stock's ticker and name, linked to its Goodinfo page.
+func link(ticker, name string) string {
+	return fmt.Sprintf("<a href=\"https://goodinfo.tw/tw/StockDetail.asp?STOCK_ID=%s\">%s</a>",
+		url.QueryEscape(ticker), html.EscapeString(strings.TrimSpace(ticker+" "+name)))
 }

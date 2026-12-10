@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"html"
 	"log"
+	"sort"
 	"strings"
 	"time"
 
@@ -55,6 +56,14 @@ CREATE TABLE IF NOT EXISTS state.alert_outbox (
 type Hit struct {
 	Ticker, Name, Industry string
 	Detail                 string // one line on why it passes
+}
+
+// Left is a stock that was on a rule's list and fell out of it this run
+// (issue #105).
+type Left struct {
+	Ticker, Name string
+	Since        string // the day it went on
+	Rank         int    // where it ranks now; 0 when it no longer passes at all
 }
 
 // rule ranks today's stocks. asOf is a short note on the data it used.
@@ -148,7 +157,7 @@ func check(db *sql.DB, r rule, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	entered, on := diff(prev, hits, r.enter, r.exit)
+	entered, left, on := diff(prev, hits, r.enter, r.exit)
 
 	var seeded sql.NullString
 	db.QueryRow(`SELECT seeded_on FROM alert_rules WHERE rule = ?`, r.name).Scan(&seeded)
@@ -159,30 +168,62 @@ func check(db *sql.DB, r rule, now time.Time) error {
 		log.Printf("alerts: %s: first run, recording %d stocks without alerting", r.name, len(on))
 		msgs = []string{fmt.Sprintf("<b>%s</b> alerts are on. %d stocks pass now; you'll get a message when a new one enters the top %d.",
 			html.EscapeString(r.title), len(on), r.enter)}
-	case len(entered) == 0:
-		log.Printf("alerts: %s: no new stocks (%d on)", r.name, len(on))
+	case len(entered) == 0 && len(left) == 0:
+		log.Printf("alerts: %s: no change (%d on)", r.name, len(on))
 	default:
-		msgs = format(r, entered, asOf)
-		log.Printf("alerts: %s: %d new, %d messages queued", r.name, len(entered), len(msgs))
+		names(db, left)
+		msgs = format(r, entered, left, len(on), asOf)
+		log.Printf("alerts: %s: %d new, %d left, %d messages queued", r.name, len(entered), len(left), len(msgs))
 	}
 	return saveOn(db, r.name, prev, on, now, msgs)
 }
 
 // diff walks the ranking: a stock already on stays while it ranks within
-// exit; a new one turns on when it ranks within enter.
-func diff(prev map[string]string, hits []Hit, enter, exit int) (entered []Hit, on []string) {
+// exit; a new one turns on when it ranks within enter. A stock that was on
+// and isn't any more has left, listed oldest first.
+func diff(prev map[string]string, hits []Hit, enter, exit int) (entered []Hit, left []Left, on []string) {
+	stays := map[string]bool{}
+	ranked := map[string]int{}
 	for i, h := range hits {
 		pos := i + 1
+		ranked[h.Ticker] = pos
 		_, was := prev[h.Ticker]
 		switch {
 		case was && pos <= exit:
 			on = append(on, h.Ticker)
+			stays[h.Ticker] = true
 		case !was && pos <= enter:
 			on = append(on, h.Ticker)
 			entered = append(entered, h)
 		}
 	}
-	return entered, on
+	for t, since := range prev {
+		if stays[t] {
+			continue
+		}
+		l := Left{Ticker: t, Since: since, Rank: ranked[t]}
+		if l.Rank > 0 {
+			l.Name = hits[l.Rank-1].Name
+		}
+		left = append(left, l)
+	}
+	sort.Slice(left, func(i, j int) bool {
+		if left[i].Since != left[j].Since {
+			return left[i].Since < left[j].Since
+		}
+		return left[i].Ticker < left[j].Ticker
+	})
+	return entered, left, on
+}
+
+// names fills in the names of stocks that left without being ranked today,
+// from the companies table. Best effort: a missing name shows the ticker only.
+func names(db *sql.DB, left []Left) {
+	for i := range left {
+		if left[i].Name == "" {
+			db.QueryRow(`SELECT name FROM companies WHERE ticker = ? ORDER BY delisted_on LIMIT 1`, left[i].Ticker).Scan(&left[i].Name)
+		}
+	}
 }
 
 func loadOn(db *sql.DB, rule string) (map[string]string, error) {

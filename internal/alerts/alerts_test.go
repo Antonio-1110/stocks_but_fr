@@ -94,8 +94,12 @@ func TestCheckSendsOnlyNewEntriesWithHysteresis(t *testing.T) {
 	if sent := step("B", "D", "A"); len(sent) != 0 {
 		t.Fatalf("repeat run sent %v", sent)
 	}
-	// A falls past exit, then comes back: alerts again.
-	step("B", "D", "C", "A")
+	// A falls past exit: one message says it left and where it ranks now.
+	if sent := step("B", "D", "C", "A"); len(sent) != 1 || !strings.Contains(sent[0], "1 left · 2 on the list") ||
+		!strings.Contains(sent[0], "A NA</a> · on since 2026-10-11 · now #4") || strings.Contains(sent[0], "new") {
+		t.Fatalf("want A left, got %q", sent)
+	}
+	// It comes back: alerts again.
 	if sent := step("A", "B", "D"); len(sent) != 1 || !strings.Contains(sent[0], "A NA") {
 		t.Fatalf("want A again, got %q", sent)
 	}
@@ -116,7 +120,8 @@ func TestCheckSendsOnlyNewEntriesWithHysteresis(t *testing.T) {
 	}
 	s.err = nil
 	must(t, notify(ctx, st.DB, s, now))
-	if len(s.sent) != 1 || !strings.Contains(s.sent[0], "E NE") {
+	if len(s.sent) != 1 || !strings.Contains(s.sent[0], "E NE") ||
+		!strings.Contains(s.sent[0], "D</a> · on since 2026-10-11 · no longer passes the filters") {
 		t.Fatalf("want E sent after the retry, got %q", s.sent)
 	}
 	if sent := step("E", "A", "B"); len(sent) != 0 {
@@ -330,13 +335,29 @@ func TestFormatEscapesAndSplits(t *testing.T) {
 	for i := 0; i < 60; i++ {
 		many = append(many, Hit{Ticker: "1101", Name: "<x>", Detail: strings.Repeat("d", 80)})
 	}
-	msgs := format(r, many, "prices 2026-10-09")
+	msgs := format(r, many, nil, 60, "prices 2026-10-09")
 	if len(msgs) < 2 {
 		t.Fatalf("want split, got %d", len(msgs))
 	}
 	for _, m := range msgs {
-		if len(m) > maxMessage || !strings.HasPrefix(m, "<b>A &amp; B</b>: 60 new") || strings.Contains(m, "<x>") {
+		if len(m) > maxMessage || !strings.HasPrefix(m, "<b>A &amp; B</b>: 60 new · 60 on the list") || strings.Contains(m, "<x>") {
 			t.Fatalf("bad message %q", m[:80])
+		}
+	}
+}
+
+func TestFormatLeftOnly(t *testing.T) {
+	r := rule{title: "T", exit: 30}
+	left := []Left{{Ticker: "6199", Name: "天品", Since: "2026-10-15", Rank: 41}, {Ticker: "2337", Since: "2026-11-01"}}
+	msgs := format(r, nil, left, 18, "prices 2026-12-10")
+	want := []string{"<b>T</b>: 2 left · 18 on the list", "top 30",
+		"6199 天品</a> · on since 2026-10-15 · now #41", ">2337</a> · on since 2026-11-01 · no longer passes"}
+	if len(msgs) != 1 {
+		t.Fatalf("want one message, got %d", len(msgs))
+	}
+	for _, w := range want {
+		if !strings.Contains(msgs[0], w) {
+			t.Fatalf("missing %q in %q", w, msgs[0])
 		}
 	}
 }
