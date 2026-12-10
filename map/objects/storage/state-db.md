@@ -25,7 +25,7 @@ saved separately, and saved before Telegram goes out.
   - paper: `paper_portfolios`, `paper_positions`, `paper_orders`,
     `paper_equity`, `paper_blocked` (`internal/paper/paper.go:44`),
     `paper_ledger`, append-only by trigger (`internal/paper/ledger.go:18`)
-  - alerts: `alert_state`, `alert_rules`, `alert_outbox` (`internal/alerts/alerts.go:32`)
+  - alerts: `alert_state`, `alert_rules`, `alert_outbox` (`internal/alerts/alerts.go:33`)
   - ratings: `ratings`, `rating_outcomes`, `rating_runs` (`internal/ratings/ratings.go:26`)
   - `narrative_scans` (`internal/narratives/markets.go:58`)
 

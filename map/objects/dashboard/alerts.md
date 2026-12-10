@@ -11,7 +11,8 @@ description: Telegram alert rules, their memory of who is on each list, and the 
 
 Rules in `[alerts] rules` (`radar.toml:61`): `revenue_momentum` and
 `unpriced`. A stock that enters a rule's top list is queued as a Telegram
-message; it can alert again only after falling below the exit rank.
+message; it can alert again only after falling below the exit rank, and its exit
+is reported in the rule's message (#105).
 
 ## Why this shape
 
@@ -23,14 +24,14 @@ messages older than 72 hours expire instead of arriving late.
 
 - Tables in state.db: `alert_state (rule, ticker, since)`, `alert_rules`,
   `alert_outbox` (append-only; only `sent_at`/`sent_via` are set, once)
-  (`internal/alerts/alerts.go:32`).
-- Rule type and list: `internal/alerts/alerts.go:61`, `ruleFor` at `:102`.
-- Queue: `Run` at `internal/alerts/alerts.go:74`; send: `Notify` at
+  (`internal/alerts/alerts.go:33`).
+- Rule type and list: `internal/alerts/alerts.go:70`, `ruleFor` at `:111`.
+- Queue: `Run` at `internal/alerts/alerts.go:83`; send: `Notify` at
   `internal/alerts/notify.go:22`; Telegram client in `telegram.go`.
 - Env: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`; without them, notify logs instead.
-- Being changed now: #105 (exit messages), owned by another thread.
+- Exit messages (a stock leaving a list) added in #105.
 
-Verified 2026-12-10 at `b1fb8ae`.
+Verified 2026-12-10 at `484a808`.
 
 ## Connected to
 
