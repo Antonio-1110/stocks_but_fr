@@ -30,6 +30,7 @@ you like (`ln -s "$PWD/backtest/bt" ~/bin/bt`); it works from any directory.
 | `bt results` | Rebuilds `reports/index.html` from `data/lab.db` and prints the table. `--batch`, `--out` and `--open` are passed on. |
 | `bt alpha` | Runs the alpha lab to `reports/alpha.md`. It saves nothing to the database, because the online daily run owns those tables. |
 | `bt baseline` | Reruns the baselines on their pinned snapshot. Needs `bt sync --pinned` first. |
+| `bt backup` | Copies the database and paper state to another disk. See "Backups" below. |
 | `bt test` | Runs the unit tests. No network. |
 | `bt status` | Shows the data snapshot, last data day, free disk and memory, and the newest batch. Works offline, before setup. |
 
@@ -63,6 +64,29 @@ is overfitting, and the test period is then spent.
 
 This suite never collects data and never uploads anything. The online daily
 run stays the only source of paper portfolios.
+
+### Backups
+
+`bt backup --install --to /mnt/disk/stocks-backup` keeps long-term copies of the
+private data release on another disk:
+
+- `state/`: paper portfolios and alert history, once a day (about 7 MB). Nothing can rebuild these.
+- `market/`: the whole market database, once a week (about 840 MB).
+
+A systemd user timer looks every hour and copies only what is due, so a day
+missed while the machine was off is caught up soon after it is back. Each copy
+must match the release's checksum and open as a sound database. No copy is
+deleted. If the folder is missing (disk not mounted), nothing is written.
+
+`bt backup` runs it now, `--status` shows what is there, `--verify` rechecks
+every copy. To restore, `gunzip -k` a copy; to put it back online, upload it to
+the data release as described in the root README, "Daily run".
+
+For Telegram messages put `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` in
+`~/.config/stocks-backup.env` and try `bt backup --test-message`. A message comes
+after three failures over at least two hours, at most once a day, and once when
+it works again. It can't tell you that the machine is off, that the timer was
+switched off, or that it has no internet until it is back online.
 
 ## Writing a strategy
 
