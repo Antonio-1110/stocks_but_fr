@@ -16,6 +16,54 @@ Each run covers the design period and the test period from `radar.toml`
 the same engine, writes a Markdown and an HTML report to `reports/`, and adds
 one row per period to the `backtest_runs` table (`--no-save` skips that).
 
+## Laptop suite
+
+`backtest/bt` runs everything on your own machine. Link it onto your PATH if
+you like (`ln -s "$PWD/backtest/bt" ~/bin/bt`); it works from any directory.
+
+| Command | What it does |
+|---|---|
+| `bt setup [--store DIR]` | Creates `.venv` and installs the backtester. `--store` keeps pinned snapshots in `DIR/snapshots` (for example on another disk) and links `data/snapshots` to it. It never replaces a folder that has files in it. Safe to rerun. |
+| `bt sync` | Fetches market data into `data/radar.db`. Flags: `--pinned` (the baseline snapshots), `--all`, `--check`, `--force`. |
+| `bt run` | Runs the strategies over the design and test periods, then rebuilds the leaderboard. |
+| `bt sweep` | Runs a parameter sweep, then rebuilds the leaderboard. |
+| `bt results` | Rebuilds `reports/index.html` from `data/lab.db` and prints the table. `--batch`, `--out` and `--open` are passed on. |
+| `bt alpha` | Runs the alpha lab to `reports/alpha.md`. It saves nothing to the database, because the online daily run owns those tables. |
+| `bt baseline` | Reruns the baselines on their pinned snapshot. Needs `bt sync --pinned` first. |
+| `bt test` | Runs the unit tests. No network. |
+| `bt status` | Shows the data snapshot, last data day, free disk and memory, and the newest batch. Works offline, before setup. |
+
+Typical flow:
+
+```sh
+backtest/bt setup
+backtest/bt sync          # downloads about 840 MB each time the data changed
+backtest/bt run
+backtest/bt sweep revenue_momentum --grid top_n=8,12,16 --grid stop_loss=0.10,0.15
+backtest/bt results --open
+```
+
+Where files live:
+
+- `data/radar.db`: market data. `bt sync` replaces it.
+- `data/lab.db`: your results (`backtest_runs` and `lab_jobs`). Never replaced by sync.
+- `data/snapshots/`: pinned copies of the data for baselines. Can be a link to another disk.
+- `backtest/reports/`: HTML and Markdown reports and the leaderboard page.
+
+`sync` signs in to GitHub with `GH_TOKEN`, the `gh` CLI, or git's saved GitHub login.
+
+The leaderboard sorts by test excess CAGR over 0050, because parameters were
+tuned on the design period. A strategy that beats 0050 in design but not in
+test is flagged. It warns when the rows come from different data snapshots or
+code versions: those numbers are not comparable.
+
+Sweep honesty rule: a sweep is ranked by design Sharpe only. The test columns
+are there to check the choice. Picking the setting with the best test result
+is overfitting, and the test period is then spent.
+
+This suite never collects data and never uploads anything. The online daily
+run stays the only source of paper portfolios.
+
 ## Writing a strategy
 
 `strategies/<name>.py` defines `make(params, settings)` returning an object with

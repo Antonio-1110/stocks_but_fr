@@ -14,6 +14,8 @@ Contributors (human or agent): read [AGENTS.md](AGENTS.md) first.
 
 `backtest/` is a Python backtester that reads `data/radar.db` and
 `radar.toml`; see [backtest/README.md](backtest/README.md).
+To run it on a laptop (sync data, run strategies and sweeps, see a leaderboard),
+use `backtest/bt`; see "Laptop suite" there.
 
 ## Daily run
 
