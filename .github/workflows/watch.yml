@@ -12,9 +12,12 @@
 # - Every 6 hours a watchdog checks that `daily` succeeded in the last 30
 #   hours, which catches runs that never start (GitHub skips or disables
 #   scheduled runs) as well as runs stuck in the queue.
+# - The same watchdog reads the laptop backup's check-in (#109), a small file in
+#   the private data repo, and alerts the same way when backups fail there or
+#   nothing was heard for LAPTOP_STALE_HOURS.
 #
 # Issues hold only job and step names, times and the run link: nothing from
-# the private database.
+# the private database, and not the laptop's error text either.
 
 name: watch
 
@@ -41,6 +44,7 @@ env:
   TZ: Asia/Taipei
   LABEL: run-failure
   STALE_HOURS: "30"
+  LAPTOP_STALE_HOURS: "72"
 
 jobs:
   watch:
@@ -59,6 +63,8 @@ jobs:
           CONCLUSION: ${{ github.event.workflow_run.conclusion }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          DATA_TOKEN: ${{ secrets.DATA_TOKEN }}
+          DATA_REPO: ${{ vars.DATA_REPO || format('{0}-data', github.repository) }}
         run: |
           set -euo pipefail
           retry() { for i in 1 2 3; do "$@" && return 0; echo "retry $i: $*" >&2; sleep $((i * 10)); done; return 1; }
@@ -105,18 +111,54 @@ jobs:
             echo "Commented on issue #$n"
           }
 
-          # Close the open issue once a run of the workflow succeeds again.
+          # Close the open issue once a run of the workflow succeeds again. What
+          # recovered can be given as $2; the default is this workflow run.
           recover() {
-            local title=$1 n
+            local title=$1 what=${2:-} n
+            what=${what:-"[run $RUN_ID]($RUN_URL) ($RUN_EVENT, $(date '+%F %H:%M') Taipei) succeeded."}
             n=$(open_issue "$title")
             if [ -z "$n" ]; then
               echo "No open '$title' issue"
               return 0
             fi
             retry gh issue close "$n" --reason completed \
-              --comment "Recovered: [run $RUN_ID]($RUN_URL) ($RUN_EVENT, $(date '+%F %H:%M') Taipei) succeeded."
+              --comment "Recovered: $what"
             echo "Closed issue #$n"
-            telegram "stocks_but_fr: $title is fixed; the latest run succeeded."
+            telegram "stocks_but_fr: $title is fixed; ${2:-the latest run succeeded.}"
+          }
+
+          # The laptop backup (#109) checks in daily by updating a file in the
+          # data repo. No file yet means it was never set up: no alert. Trouble
+          # reading it is a warning, so it never stops the check on daily below.
+          laptop_check() {
+            local title="Laptop backup stopped" json at status since age
+            if ! json=$(GH_TOKEN="$DATA_TOKEN" gh api "repos/$DATA_REPO/contents/laptop/backup.json" \
+              -H "Accept: application/vnd.github.raw+json" 2>&1); then
+              if grep -q "HTTP 404" <<<"$json"; then
+                echo "No laptop check-in yet"
+              else
+                echo "::warning::Could not read the laptop check-in"
+              fi
+              return 0
+            fi
+            if ! at=$(jq -er '.at | fromdate' <<<"$json") || ! status=$(jq -er .status <<<"$json"); then
+              echo "::warning::The laptop check-in is not readable"
+              return 0
+            fi
+            age=$(( ($(date +%s) - at) / 3600 ))
+            echo "Last laptop check-in: $(date -d "@$at" '+%F %H:%M') Taipei, ${age}h ago"
+            if [ "$age" -ge "$LAPTOP_STALE_HOURS" ]; then
+              raise "$title" "The laptop has not checked in for ${age} hours (last on $(date -d "@$at" '+%F %H:%M') Taipei). It may be off, offline, or its GitHub login may have expired.
+
+          Once it is on and online it catches up within about an hour, and this issue closes itself. If not, run \`backtest/bt backup\` there."
+            elif [ "$status" != ok ]; then
+              since=$(jq -r '.since // empty' <<<"$json")
+              raise "$title" "Backups on the laptop keep failing${since:+ since $(date -d "$since" '+%F %H:%M') Taipei}.
+
+          Run \`backtest/bt backup --status\` there to see why. This issue closes itself after the next good backup."
+            else
+              recover "$title" "the laptop checked in on $(date -d "@$at" '+%F %H:%M') Taipei."
+            fi
           }
 
           if [ "$EVENT" = workflow_run ]; then
@@ -153,6 +195,13 @@ jobs:
             esac
             exit 0
           fi
+
+          # In a subshell with its own `set -e` (which `||` would switch off):
+          # an error stops this check, and never the one on daily.
+          set +e
+          (set -e; laptop_check)
+          [ $? -eq 0 ] || echo "::warning::The laptop backup check did not finish"
+          set -e
 
           # Watchdog (schedule or manual): has daily succeeded recently?
           last=$(retry gh api "repos/$GH_REPO/actions/workflows/daily.yml/runs?status=success&per_page=1" \

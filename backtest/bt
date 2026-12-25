@@ -30,7 +30,7 @@ bt: the laptop backtest suite
   bt baseline              check the pinned baselines still match
   bt test                  run the unit tests (no network)
   bt backup [flags]        copy the database and paper state to another disk (--install --to DIR,
-                           --status, --verify, --test-message)
+                           --status, --verify)
   bt status                data snapshot, disk, memory, newest batch
   bt help                  this text
 

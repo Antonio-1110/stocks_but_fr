@@ -1,24 +1,25 @@
-"""python -m radar_backtest.backup [--to DIR] [--install | --verify | --status | --test-message]
+"""python -m radar_backtest.backup [--to DIR] [--install | --verify | --status]
 
 Keeps copies of the private data release on another disk: the paper portfolios
 and alert history (state.db.gz) once a day, which nothing can rebuild, and the
 whole market database (radar.db.gz) once a week. Every copy is checked against
 the release's checksum, unpacked and tested as a database before it counts. No
-copy is ever deleted. It only reads from GitHub.
+copy is ever deleted, and the release is only read.
 
 `--install` sets up an hourly systemd user timer. Most runs find the day's copy
 already there and stop at once; the point is that a laptop which was asleep,
 off or offline catches up soon after it is back.
 
-Telegram gets a message once backups have kept failing for a few hours, at
-most one a day, and one when they work again. The bot token and chat id come
-from the environment (TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID). A laptop that is
-off sends nothing.
+Once a day it checks in by updating laptop/backup.json in the data repo: "ok"
+after a good backup, "failing" once backups have kept failing for a few hours.
+.github/workflows/watch.yml reads that file and sends the Telegram message, also
+when check-ins stop because this machine is off.
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
 import datetime as dt
 import fcntl
 import gzip
@@ -28,7 +29,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
-import urllib.parse
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -41,7 +42,8 @@ CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
 UNIT = "stocks-backup"
 LOW_SPACE = 20 << 30       # say so while there is still time to act
 ALERT_TRIES = 3            # failures in a row, and...
-ALERT_HOURS = 2            # ...how long since the first of them, before a message
+ALERT_HOURS = 2            # ...how long since the first of them, before it is reported
+CHECKIN_FILE = "laptop/backup.json"  # in the data repo; read by watch.yml
 
 
 class Kind:
@@ -141,81 +143,103 @@ def copy(kind: Kind, release: dict, token: str, store: Path, log: dict, today: d
     return f"{kind.name}: saved {final.name} ({final.stat().st_size / 1e6:,.1f} MB), checked"
 
 
-# ---- messages ---------------------------------------------------------------
+# ---- check-in ---------------------------------------------------------------
 
-def telegram(text: str) -> bool:
-    """True once sent. Errors never show the token (it is part of the URL)."""
-    token, chat = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip(), os.environ.get("TELEGRAM_CHAT_ID", "").strip()
-    if not token or not chat:
-        print("Telegram is not set up; message not sent")
-        return False
-    body = urllib.parse.urlencode({"chat_id": chat, "text": text}).encode()
-    try:
-        with urllib.request.urlopen(f"https://api.telegram.org/bot{token}/sendMessage", body, timeout=20) as r:
-            return r.status == 200
-    except Exception as e:  # noqa: BLE001 - a message must never break a backup
-        print(f"Telegram message not sent ({type(e).__name__})")
-        return False
-
-
-def desktop(text: str) -> None:
-    if shutil.which("notify-send"):
-        subprocess.run(["notify-send", "-u", "critical", "Stocks backup", text], capture_output=True, timeout=10)
-
-
-def _failing_file() -> Path:
+def _state_file() -> Path:
     return STATE_DIR / f"{UNIT}.json"  # not on the backup disk, which may be what failed
 
 
-def read_failing() -> dict:
+def read_state() -> dict:
+    """{"failing": {since, tries, error}, "reported": {status, day}}, each optional."""
     try:
-        return json.loads(_failing_file().read_text())
+        return json.loads(_state_file().read_text())
     except (OSError, ValueError):
         return {}
 
 
-def note_failure(errors: list[str], last_day: str, now: dt.datetime, send=telegram) -> None:
-    f = read_failing() or {"since": now.isoformat(timespec="seconds"), "tries": 0, "told": ""}
-    f["tries"] += 1
-    f["error"] = "; ".join(errors)
-    long_enough = now - dt.datetime.fromisoformat(f["since"]) >= dt.timedelta(hours=ALERT_HOURS)
-    if f["tries"] >= ALERT_TRIES and long_enough and f["told"] != now.date().isoformat():
-        text = (f"stocks backup on the laptop is failing since {f['since'][:16].replace('T', ' ')}: {f['error']} "
-                f"Last good paper-portfolio copy: {last_day}.")
-        desktop(text)
-        if send(text):
-            f["told"], f["sent"] = now.date().isoformat(), True
-    _failing_file().parent.mkdir(parents=True, exist_ok=True)
-    _failing_file().write_text(json.dumps(f) + "\n")
+def write_state(state: dict) -> None:
+    _state_file().parent.mkdir(parents=True, exist_ok=True)
+    _state_file().write_text(json.dumps(state) + "\n")
 
 
-def note_success(send=telegram) -> None:
-    f = read_failing()
-    if not f.get("sent") or send("stocks backup on the laptop works again."):
-        _failing_file().unlink(missing_ok=True)
+def _api(method: str, path: str, token: str, body: dict | None = None) -> dict | None:
+    """One GitHub API call; None for 404. No redirects, so the token stays there."""
+    req = urllib.request.Request(f"{sync.API}/{path}", method=method,
+                                 data=json.dumps(body).encode() if body is not None else None,
+                                 headers={"Authorization": f"Bearer {token}", "User-Agent": sync.UA,
+                                          "Accept": "application/vnd.github+json"})
+    try:
+        with sync._OPENER.open(req, timeout=30) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        if method == "GET" and e.code == 404:
+            return None
+        raise SyncError(f"GitHub answered {e.code}.") from None
+    except (OSError, ValueError) as e:
+        raise SyncError(f"No good answer from GitHub ({type(e).__name__}).") from None
+
+
+def check_in(report: dict) -> None:
+    """Commit the report as CHECKIN_FILE on the data repo's default branch."""
+    token, path = sync.find_token(), f"repos/{sync.repo()}/contents/{CHECKIN_FILE}"
+    old = _api("GET", path, token)
+    body = {"message": f"Laptop backup check-in: {report['status']}",
+            "content": base64.b64encode((json.dumps(report, indent=1) + "\n").encode()).decode()}
+    if old:
+        body["sha"] = old["sha"]
+    _api("PUT", path, token, body)
+
+
+def note(errors: list[str], last_day: str, now: dt.datetime, send=check_in) -> None:
+    """Remember the outcome of this run and check in if there is news: the
+    first good run of a day, or failures that have lasted. A check-in that
+    does not get through is tried again by the next run."""
+    state = read_state()
+    if errors:
+        f = state["failing"] = state.get("failing") or {"since": now.isoformat(timespec="seconds"), "tries": 0}
+        f["tries"] += 1
+        f["error"] = "; ".join(errors)
+        lasted = now - dt.datetime.fromisoformat(f["since"]) >= dt.timedelta(hours=ALERT_HOURS)
+        status = "failing" if f["tries"] >= ALERT_TRIES and lasted else None
+    else:
+        state.pop("failing", None)
+        status = "ok"
+    news = {"status": status, "day": now.date().isoformat()}
+    if status and state.get("reported") != news:
+        report = {"status": status, "at": now.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                  "last_state_copy": last_day}
+        if errors:
+            since = dt.datetime.fromisoformat(state["failing"]["since"]).astimezone(dt.timezone.utc)
+            report |= {"since": since.strftime("%Y-%m-%dT%H:%M:%SZ"), "error": state["failing"]["error"]}
+        try:
+            send(report)
+            state["reported"] = news
+            print(f"checked in with GitHub: {status}")
+        except SyncError as e:
+            print(f"warning: could not check in with GitHub, will try again: {e}", file=sys.stderr)
+    write_state(state)
 
 
 # ---- commands ---------------------------------------------------------------
 
-def run(store: Path, now: dt.datetime | None = None, force: bool = False, send=telegram) -> int:
+def run(store: Path, now: dt.datetime | None = None, force: bool = False, send=check_in) -> int:
     """Make the copies that are due, and keep count of failures."""
     now, errors, last = now or dt.datetime.now(), [], "unknown"
     try:
         last = _run(store, now.date(), force, errors)
     except Exception as e:  # noqa: BLE001 - whatever broke, it must be told
         errors.append(str(e) if isinstance(e, SyncError) else f"{type(e).__name__}: {e}")
-    if errors:
-        note_failure(errors, last, now, send)
-    else:
-        note_success(send)
+    if last is None:  # another run is at it, and will tell
+        return 0
+    note(errors, last, now, send)
     for e in errors:
         print(f"error: {e}", file=sys.stderr)
     return 1 if errors else 0
 
 
-def _run(store: Path, today: dt.date, force: bool, errors: list[str]) -> str:
+def _run(store: Path, today: dt.date, force: bool, errors: list[str]) -> str | None:
     """Adds what went wrong to errors; returns the day of the newest state
-    copy. The folder must exist already: when the disk isn't mounted it
+    copy, or None if another run holds the lock. The folder must exist already: when the disk isn't mounted it
     doesn't, and nothing lands on the wrong disk."""
     if not store.is_dir():
         raise SyncError(f"{store} is missing. Is the disk mounted?")
@@ -224,7 +248,7 @@ def _run(store: Path, today: dt.date, force: bool, errors: list[str]) -> str:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             print("another backup is already running")
-            return "unknown"
+            return None
         log = read_log(store)
         todo = [k for k in KINDS if force or due(log, k, store, today)]
         if not todo:
@@ -266,15 +290,13 @@ def status(store: Path) -> int:
         cs, last = [c for c in log["copies"] if c["kind"] == kind.name], newest(log, kind)
         print(f"{kind.name}: {len(cs)} copies, {sum(c['size'] for c in cs) / 1e9:.2f} GB, "
               + (f"newest {last['day']}, last checked {last['checked']}" if last else "none yet"))
-    f = read_failing()
-    if f:
-        print(f"FAILING since {f['since']}: {f['error']}")
+    state = read_state()
+    if state.get("failing"):
+        print(f"FAILING since {state['failing']['since']}: {state['failing']['error']}")
+    told = state.get("reported")
+    print(f"last check-in with GitHub: {told['day'] + ', ' + told['status'] if told else 'none yet'}")
     print(f"free: {sync.free_bytes(store) / 1e9:.0f} GB in {store}")
     return 0
-
-
-def _env_file() -> Path:
-    return CONFIG_DIR / "stocks-backup.env"
 
 
 def units(store: Path) -> dict[str, str]:
@@ -286,7 +308,6 @@ Description=Copy the stocks database and paper portfolios to the backup disk
 [Service]
 Type=oneshot
 WorkingDirectory={str(BACKTEST_DIR).replace('%', '%%')}
-EnvironmentFile=-{str(_env_file()).replace('%', '%%')}
 ExecStart={q(sys.executable)} -m radar_backtest.backup --to {q(store)}
 Nice=10
 IOSchedulingClass=idle
@@ -314,8 +335,6 @@ def install(store: Path) -> int:
     for cmd in (["daemon-reload"], ["enable", "--now", f"{UNIT}.timer"]):
         subprocess.run(["systemctl", "--user", *cmd], check=True)
     print(f"{UNIT}.timer is on; copies go to {store}")
-    if not _env_file().exists():
-        print(f"For Telegram messages put TELEGRAM_BOT_TOKEN=... and TELEGRAM_CHAT_ID=... in {_env_file()}")
     return 0
 
 
@@ -328,18 +347,6 @@ def installed_store() -> Path | None:
         return None
 
 
-def _load_env() -> None:
-    """The timer gets the file from systemd; a run by hand reads it here."""
-    try:
-        lines = _env_file().read_text().splitlines()
-    except OSError:
-        return
-    for line in lines:
-        key, eq, value = line.partition("=")
-        if eq and key.strip().startswith("TELEGRAM_"):
-            os.environ.setdefault(key.strip(), value.strip().strip("\"'"))
-
-
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="radar_backtest.backup", description="Back up the data release to another disk.")
     ap.add_argument("--to", type=Path, help="backup folder (default: the installed timer's)")
@@ -348,11 +355,7 @@ def main(argv=None) -> int:
     what.add_argument("--install", action="store_true", help="create the folder and an hourly systemd user timer")
     what.add_argument("--verify", action="store_true", help="recheck the checksum of every copy")
     what.add_argument("--status", action="store_true", help="what is backed up")
-    what.add_argument("--test-message", action="store_true", help="send a Telegram test message")
     args = ap.parse_args(argv)
-    _load_env()
-    if args.test_message:
-        return 0 if telegram("Test message from the stocks backup on the laptop.") else 1
     store = args.to or installed_store()
     if store is None:
         ap.error("say where with --to DIR (a folder on another disk)")

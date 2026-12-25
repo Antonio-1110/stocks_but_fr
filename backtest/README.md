@@ -62,7 +62,7 @@ Sweep honesty rule: a sweep is ranked by design Sharpe only. The test columns
 are there to check the choice. Picking the setting with the best test result
 is overfitting, and the test period is then spent.
 
-This suite never collects data and never uploads anything. The online daily
+This suite never collects data and never uploads any (`bt backup` only checks in). The online daily
 run stays the only source of paper portfolios.
 
 ### Backups
@@ -76,17 +76,18 @@ private data release on another disk:
 A systemd user timer looks every hour and copies only what is due, so a day
 missed while the machine was off is caught up soon after it is back. Each copy
 must match the release's checksum and open as a sound database. No copy is
-deleted. If the folder is missing (disk not mounted), nothing is written.
+deleted, and the release itself is only read. If the folder is missing (disk not mounted), nothing is written.
 
 `bt backup` runs it now, `--status` shows what is there, `--verify` rechecks
 every copy. To restore, `gunzip -k` a copy; to put it back online, upload it to
 the data release as described in the root README, "Daily run".
 
-For Telegram messages put `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` in
-`~/.config/stocks-backup.env` and try `bt backup --test-message`. A message comes
-after three failures over at least two hours, at most once a day, and once when
-it works again. It can't tell you that the machine is off, that the timer was
-switched off, or that it has no internet until it is back online.
+Alerts go through GitHub, so there is no Telegram token on this machine. Once a
+day it checks in by updating `laptop/backup.json` in the data repo, so its
+GitHub login needs Contents write there. `.github/workflows/watch.yml` looks
+every 6 hours, and opens an issue and sends Telegram when backups keep failing
+or nothing was heard for 72 hours, also when the machine is simply off. The
+next good check-in closes the issue.
 
 ## Writing a strategy
 

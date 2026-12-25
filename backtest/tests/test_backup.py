@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import base64
 import datetime as dt
 import gzip
+import json
 import sqlite3
 
 import pytest
@@ -32,7 +34,6 @@ def box(env, monkeypatch):  # noqa: F811
     srv, _, tmp = env
     monkeypatch.setattr(backup, "STATE_DIR", tmp / "xdg-state")
     monkeypatch.setattr(backup, "CONFIG_DIR", tmp / "xdg-config")
-    monkeypatch.setattr(backup, "desktop", lambda text: None)
     monkeypatch.setattr(backup, "LOW_SPACE", 0)
     srv.add("state.db.gz", state_gz(tmp), 1)
     srv.add("radar.db.gz", gz_of(tmp), 2)
@@ -41,7 +42,11 @@ def box(env, monkeypatch):  # noqa: F811
     sent = []
 
     def go(now=NOW, ok=True, **kw):
-        return backup.run(store, now, send=lambda t: sent.append(t) or ok, **kw)
+        def send(report):
+            sent.append(report)
+            if not ok:
+                raise sync.SyncError("no network")
+        return backup.run(store, now, send=send, **kw)
     return srv, tmp, store, sent, go
 
 
@@ -62,7 +67,8 @@ def test_first_run_copies_both_then_nothing_is_due(box, capsys):
     calls = len(srv.auth_seen)
     assert go(NOW + dt.timedelta(hours=1)) == 0
     assert len(srv.auth_seen) == calls  # no request at all
-    assert backup.verify_all(store) == 0 and sent == []
+    assert backup.verify_all(store) == 0
+    assert [x["status"] for x in sent] == ["ok"] and sent[0]["last_state_copy"] == "2026-12-26"
     out = capsys.readouterr()
     assert TOKEN not in out.out + out.err
 
@@ -112,7 +118,7 @@ def test_wrong_checksum_is_not_kept(box):
     assert not list(store.glob("state/*.db.gz"))
 
 
-def test_message_after_repeated_failures_once_a_day_then_recovery(box):
+def test_lasting_failure_is_reported_once_a_day_then_recovery(box):
     srv, _, store, sent, go = box
     good, srv.assets[:] = list(srv.assets), []
     go(NOW)
@@ -121,22 +127,49 @@ def test_message_after_repeated_failures_once_a_day_then_recovery(box):
     assert sent == []  # three tries, but too soon
     go(NOW + dt.timedelta(hours=3))
     go(NOW + dt.timedelta(hours=4))
-    assert len(sent) == 1 and "failing since 2026-12-26 09:00" in sent[0]
+    since = NOW.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    assert len(sent) == 1 and sent[0]["status"] == "failing" and sent[0]["since"] == since
     go(NOW + dt.timedelta(days=1))
     assert len(sent) == 2
     srv.assets[:] = good
     assert go(NOW + dt.timedelta(days=1, hours=1)) == 0
-    assert "works again" in sent[-1] and backup.read_failing() == {}
+    assert sent[-1]["status"] == "ok" and "failing" not in backup.read_state()
 
 
-def test_unsent_message_is_tried_again(box):
-    srv, _, _, sent, go = box
-    srv.assets.clear()
-    go(NOW)
-    go(NOW)
-    go(NOW + dt.timedelta(hours=3), ok=False)
-    go(NOW + dt.timedelta(hours=4))
+def test_check_in_daily_and_again_if_it_did_not_get_through(box):
+    _, _, _, sent, go = box
+    assert go(ok=False) == 0  # the backup itself is fine
+    go(NOW + dt.timedelta(hours=1))
+    go(NOW + dt.timedelta(hours=2))
     assert len(sent) == 2
+    go(NOW + dt.timedelta(days=1))
+    assert len(sent) == 3
+
+
+def test_a_run_that_finds_another_running_says_nothing(box):
+    import fcntl
+    _, _, store, sent, go = box
+    with (store / "backup.lock").open("w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        assert go() == 0
+    assert sent == [] and backup.read_state() == {}
+
+
+@pytest.mark.parametrize("exists", [False, True])
+def test_check_in_writes_one_file(monkeypatch, exists):
+    calls = []
+
+    def api(method, path, token, body=None):
+        calls.append((method, path, body))
+        return {"sha": "abc"} if method == "GET" and exists else None
+    monkeypatch.setenv("GH_TOKEN", TOKEN)
+    monkeypatch.setenv("DATA_REPO", "o/r")
+    monkeypatch.setattr(backup, "_api", api)
+    backup.check_in({"status": "ok", "at": "x"})
+    (_, p1, _), (method, p2, body) = calls
+    assert method == "PUT" and p1 == p2 == "repos/o/r/contents/laptop/backup.json"
+    assert body.get("sha") == ("abc" if exists else None)
+    assert json.loads(base64.b64decode(body["content"]))["status"] == "ok"
 
 
 def test_missing_disk_writes_nothing_and_is_told(box):
@@ -144,7 +177,7 @@ def test_missing_disk_writes_nothing_and_is_told(box):
     (store).rmdir()
     for h in (0, 1, 3):
         assert go(NOW + dt.timedelta(hours=h)) == 1
-    assert not store.exists() and "mounted" in sent[0]
+    assert not store.exists() and "mounted" in sent[0]["error"]
 
 
 def test_damaged_log_is_not_replaced(box):
@@ -163,16 +196,11 @@ def test_verify_finds_a_damaged_copy(box):
     assert backup.verify_all(store) == 1
 
 
-def test_telegram_failure_never_shows_the_token(monkeypatch, capsys):
-    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:SECRET")
-    monkeypatch.setenv("TELEGRAM_CHAT_ID", "1")
-
-    def boom(url, *a, **k):
-        raise OSError(url)
-    monkeypatch.setattr(backup.urllib.request, "urlopen", boom)
-    assert backup.telegram("hi") is False
-    out = capsys.readouterr()
-    assert "SECRET" not in out.out + out.err
+def test_api_errors_never_show_the_token(env):  # noqa: F811
+    with pytest.raises(sync.SyncError) as e:
+        backup._api("PUT", "repos/bad/r/contents/x", TOKEN, {})
+    assert TOKEN not in str(e.value)
+    assert backup._api("GET", "repos/bad/r/contents/x", TOKEN) is None  # 404
 
 
 def test_installed_store_reads_back_from_the_unit(box, tmp_path):

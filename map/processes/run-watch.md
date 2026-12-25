@@ -3,7 +3,7 @@ type: process
 status: verified
 consumes: []
 produces: []
-description: watch.yml opens a run-failure issue and Telegram message when daily or publish fails or stalls
+description: watch.yml opens a run-failure issue and Telegram message when daily or publish fails or stalls, or the laptop backup does
 ---
 
 # run-watch
@@ -16,7 +16,9 @@ running.
 Finished runs of `daily` and `publish`, and a 6-hourly schedule, go in. A
 failure opens (or comments once a day on) an issue labelled `run-failure`
 assigned to the owner; a later success closes it; the watchdog flags no
-successful daily run in 30 hours. Out come the issue and best-effort
+successful daily run in 30 hours. It also reads the laptop backup's check-in
+(`laptop/backup.json` in the data repo) and flags a reported failure or 72
+hours of silence. Out come the issue and best-effort
 Telegram messages.
 
 ## Why this shape
@@ -27,12 +29,13 @@ private database.
 
 ## Steps
 
-1. Triggered by `workflow_run` or cron `41 */6 * * *` (`.github/workflows/watch.yml:21`).
-2. Check the run and open, comment on or close the issue (`watch.yml:50`).
+1. Triggered by `workflow_run` or cron `41 */6 * * *` (`.github/workflows/watch.yml:24`).
+2. Check the run and open, comment on or close the issue (`watch.yml:54`).
 
 ## If you change this
 
-- **Hits:** renaming `daily` or `publish` workflows silently breaks the watch.
+- **Hits:** renaming `daily` or `publish` workflows silently breaks the watch;
+  so does moving the check-in file (`backtest/radar_backtest/backup.py`).
 - **Does not hit:** the alerts package (separate Telegram code).
 
 ## Surfaces
